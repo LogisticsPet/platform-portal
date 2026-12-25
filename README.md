@@ -11,6 +11,7 @@ Internal Developer Portal built on [Backstage](https://backstage.io).
 ```
 app/          Backstage app (frontend in packages/app, backend in packages/backend)
 catalog/      Catalog entities
+deploy/       The CloudFormation stack that hosts the portal
 scripts/      Local start and the check against the Platform XRD
 templates/    Software templates
 ```
@@ -57,7 +58,45 @@ the form or by hand, and reads them every five minutes. Open pull requests are n
 
 ## Hosting
 
-The portal is not hosted yet. It will run on ECS Fargate, outside `core`.
+The portal is not hosted yet: the stack is written and checked offline, not created.
+
+It runs on ECS Fargate Spot, outside `core`, at `https://idp.logisticsonline.nl`, behind an API Gateway
+HTTP API. One CloudFormation stack, `idp` in `eu-central-1`, holds it: `deploy/template.yaml`, deployed by
+Git sync with `deploy/stack.yaml`. The task count is 0 unless the portal is started. The database is in
+memory, so a stop or restart loses sessions and scaffolder task history.
+
+It needs these stacks of [cloud-bootstrap](https://github.com/LogisticsPet/cloud-bootstrap): `ecr`
+(repository and push role), `secrets` (the hosted portal's GitHub App, in `logistics/idp/github-oauth`) and
+`github-oidc` (OIDC provider, and `idp-cloudformation`, the role CloudFormation uses for this stack).
+
+| Workflow (manual, `main` only) | Does |
+|---|---|
+| **Image** | Builds the image and pushes it to `logistics/idp`, tagged with the commit SHA |
+| **Portal start** | Sets the task count to 1 and waits until the portal answers |
+| **Portal stop** | Sets the task count to 0 |
+
+The workflows need no secret. They build their role ARN from the Actions variable `AWS_ACCOUNT_ID`, set once
+for the organisation. On GitHub's free plan an organisation variable reaches public repositories only, so while
+this repository is private, set it on the repository.
+
+### First deployment, by hand
+
+1. Run **Image** on `main`.
+2. Set `ImageTag` in `deploy/stack.yaml` to that commit SHA and merge it by pull request.
+3. In the CloudFormation console in `eu-central-1`, create the stack `idp` with Git sync: this repository,
+   branch `main`, deployment file `deploy/stack.yaml`, Git sync role `CloudFormationGitSync`, execution role
+   `idp-cloudformation`.
+4. The create waits for the certificate. Add its validation CNAME (ACM console) in Cloudflare, DNS only, and
+   keep it: renewal uses it.
+5. After the create, add the CNAME `idp` to the output `DomainTarget`, DNS only, not proxied.
+6. Run **Portal start**.
+
+A deleted and recreated stack gets a new certificate and target name: update both records.
+
+### Releasing
+
+Run **Image**, then change `ImageTag` in `deploy/stack.yaml` by pull request. The stack update leaves the
+portal stopped. ECR keeps the last 5 images, so deploy a tag before five newer ones are pushed.
 
 ---
 

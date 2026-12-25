@@ -1,0 +1,455 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: The Backstage portal on Fargate behind an HTTP API, without the core platform. No task runs until Portal start.
+
+# The execution role of this stack (idp-cloudformation) is in cloud-bootstrap, aws/templates/github-oidc.yaml.
+# A new resource type or property may need a new action there. That role may manage
+# only the IAM roles "idp-actions" and "idp-ExecutionRole-*" (the generated name), and needs
+# CAPABILITY_NAMED_IAM.
+#
+# Imports logistics-ecr-idp-uri and logistics-ecr-idp-arn (cloud-bootstrap stack ecr) and
+# logistics-idp-github-secret-arn (stack secrets).
+
+Parameters:
+  ImageTag:
+    Type: String
+    Description: Tag of an image that is already in logistics/idp, the commit SHA that the image workflow pushed.
+    AllowedPattern: "^[0-9a-f]{40}$"
+    ConstraintDescription: Must be a full commit SHA.
+  CapacityProvider:
+    Type: String
+    Default: FARGATE_SPOT
+    AllowedValues:
+      - FARGATE_SPOT
+      - FARGATE
+  Cpu:
+    Type: String
+    Default: "512"
+  Memory:
+    Type: String
+    Default: "2048"
+  GitHubRepositoryId:
+    Type: String
+    Description: ID of the platform-portal repository on GitHub (gh api repos/LogisticsPet/platform-portal -q .id).
+    AllowedPattern: "^[0-9]+$"
+    ConstraintDescription: Must be the numeric repository ID.
+  DomainName:
+    Type: String
+    Default: idp.logisticsonline.nl
+    Description: Public name of the portal. Its DNS records are added by hand in Cloudflare.
+
+Resources:
+  # Network: two public subnets, no NAT gateway.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.100.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: idp
+        - Key: project
+          Value: idp
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: project
+          Value: idp
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.100.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: project
+          Value: idp
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.100.1.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: project
+          Value: idp
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: project
+          Value: idp
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  PublicSubnetARoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+  PublicSubnetBRoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  # Both groups list their egress inline, which removes the default "allow all" rule. The task's ingress
+  # is a resource of its own, so that the two groups do not refer to each other.
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Portal task. In from the VPC link only, out on HTTPS.
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: project
+          Value: idp
+  LinkSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: API Gateway VPC link of the portal. Out to the task only.
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 7007
+          ToPort: 7007
+          DestinationSecurityGroupId: !GetAtt TaskSecurityGroup.GroupId
+      Tags:
+        - Key: project
+          Value: idp
+  TaskIngressFromLink:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt TaskSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 7007
+      ToPort: 7007
+      SourceSecurityGroupId: !GetAtt LinkSecurityGroup.GroupId
+
+  # Cloud Map: ECS registers the task here, the HTTP API finds it. SRV, because the API needs the port.
+  Namespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: idp.internal
+      Vpc: !Ref Vpc
+      Tags:
+        - Key: project
+          Value: idp
+  DiscoveryService:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: backstage
+      NamespaceId: !GetAtt Namespace.Id
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords:
+          - Type: SRV
+            TTL: 10
+      # ECS reports the container health check here.
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+      Tags:
+        - Key: project
+          Value: idp
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: idp
+      ProtocolType: HTTP
+      # Only the custom domain is served.
+      DisableExecuteApiEndpoint: true
+      Tags:
+        project: idp
+  VpcLink:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: idp
+      SubnetIds:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+      SecurityGroupIds:
+        - !GetAtt LinkSecurityGroup.GroupId
+      Tags:
+        project: idp
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref VpcLink
+      IntegrationUri: !GetAtt DiscoveryService.Arn
+      PayloadFormatVersion: "1.0"
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: $default
+      Target: !Sub integrations/${Integration}
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: DefaultRoute
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      # Raise if the UI gets 429.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 100
+        ThrottlingBurstLimit: 200
+      Tags:
+        project: idp
+
+  # The stack create waits here until the validation CNAME is in Cloudflare. Keep that record for renewal.
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      Tags:
+        - Key: project
+          Value: idp
+  ApiDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Ref DomainName
+      DomainNameConfigurations:
+        - CertificateArn: !Ref Certificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+      Tags:
+        project: idp
+  ApiMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: DefaultStage
+    Properties:
+      ApiId: !Ref HttpApi
+      DomainName: !Ref ApiDomain
+      Stage: $default
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/idp
+      RetentionInDays: 14
+      Tags:
+        - Key: project
+          Value: idp
+
+  # What ECS needs to start the task. The task has no role of its own: the app calls no AWS API.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Lets ECS pull the portal image, write its logs and read its GitHub App secret.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+      Policies:
+        - PolicyName: StartPortalTask
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: !ImportValue logistics-ecr-idp-arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !ImportValue logistics-idp-github-secret-arn
+      Tags:
+        - Key: project
+          Value: idp
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: idp
+      CapacityProviders:
+        - FARGATE
+        - FARGATE_SPOT
+      Tags:
+        - Key: project
+          Value: idp
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: idp
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: !Ref Cpu
+      Memory: !Ref Memory
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: backstage
+          Image: !Sub
+            - ${Repository}:${ImageTag}
+            - Repository: !ImportValue logistics-ecr-idp-uri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 7007
+              Protocol: tcp
+          Environment:
+            - Name: APP_BASE_URL
+              Value: !Sub https://${DomainName}
+            - Name: NODE_OPTIONS
+              Value: --no-node-snapshot
+          # Keys of the JSON in the secret: <secret ARN>:<key>::
+          Secrets:
+            - Name: GITHUB_APP_ID
+              ValueFrom: !Join ["", [!ImportValue logistics-idp-github-secret-arn, ":appId::"]]
+            - Name: GITHUB_CLIENT_ID
+              ValueFrom: !Join ["", [!ImportValue logistics-idp-github-secret-arn, ":clientId::"]]
+            - Name: GITHUB_CLIENT_SECRET
+              ValueFrom: !Join ["", [!ImportValue logistics-idp-github-secret-arn, ":clientSecret::"]]
+            - Name: GITHUB_APP_PRIVATE_KEY
+              ValueFrom: !Join ["", [!ImportValue logistics-idp-github-secret-arn, ":privateKey::"]]
+          # The slim image has no curl.
+          HealthCheck:
+            Command:
+              - CMD
+              - node
+              - -e
+              - >-
+                fetch('http://127.0.0.1:7007/.backstage/health/v1/readiness')
+                .then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+            Interval: 30
+            Timeout: 10
+            Retries: 5
+            StartPeriod: 180
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: idp
+      Tags:
+        - Key: project
+          Value: idp
+  # A stack update writes DesiredCount again, so it stops a running portal.
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - PublicDefaultRoute
+      - PublicSubnetARoute
+      - PublicSubnetBRoute
+      - TaskIngressFromLink
+    Properties:
+      ServiceName: idp
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref TaskDefinition
+      DesiredCount: 0
+      CapacityProviderStrategy:
+        - CapacityProvider: !Ref CapacityProvider
+          Weight: 1
+      # ECS refuses a changed capacity provider without a new deployment.
+      ForceNewDeployment:
+        EnableForceNewDeployment: true
+        ForceNewDeploymentNonce: !Ref CapacityProvider
+      # One task at most: the database is in the task's memory. Zone rebalancing, on by default for new
+      # services, needs a maximum above 100.
+      AvailabilityZoneRebalancing: DISABLED
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets:
+            - !Ref PublicSubnetA
+            - !Ref PublicSubnetB
+          SecurityGroups:
+            - !GetAtt TaskSecurityGroup.GroupId
+      ServiceRegistries:
+        - RegistryArn: !GetAtt DiscoveryService.Arn
+          ContainerName: backstage
+          ContainerPort: 7007
+      Tags:
+        - Key: project
+          Value: idp
+
+  # What Portal start and Portal stop assume.
+  ActionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      # Fixed: the portal workflows hold this role's ARN. idp-cloudformation in cloud-bootstrap names it too.
+      RoleName: idp-actions
+      Description: Lets the main branch of the platform-portal repository start and stop the portal.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              # Created by the github-oidc stack of cloud-bootstrap.
+              Federated: !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+                # GitHub's immutable subject: the organisation and repository IDs follow the names.
+                "token.actions.githubusercontent.com:sub": !Sub "repo:LogisticsPet@191612271/platform-portal@${GitHubRepositoryId}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: StartStopPortal
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecs:UpdateService
+                  - ecs:DescribeServices
+                Resource: !Ref Service
+      Tags:
+        - Key: project
+          Value: idp
+
+Outputs:
+  PortalUrl:
+    Value: !Sub https://${DomainName}
+  ClusterName:
+    Value: !Ref Cluster
+  ServiceName:
+    Value: !GetAtt Service.Name
+  ActionsRoleArn:
+    Description: Value of the repository secret AWS_IDP_PORTAL_ROLE_ARN.
+    Value: !GetAtt ActionsRole.Arn
+  DomainTarget:
+    Description: Target of the CNAME idp in Cloudflare, DNS only.
+    Value: !GetAtt ApiDomain.RegionalDomainName
