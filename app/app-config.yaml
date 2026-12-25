@@ -1,0 +1,110 @@
+# Local development only. One GitHub App signs users in and reads the organisation.
+# Its values come from the environment, see .env.example.
+app:
+  title: LogisticsPet IDP
+  baseUrl: http://localhost:3000
+  packages: all
+  extensions:
+    # Rendered by packages/app/src/modules/nav/Sidebar.tsx instead
+    - nav-item:search: false
+    - nav-item:user-settings: false
+    - nav-item:catalog: false
+    - nav-item:scaffolder: false
+    # The catalog is the start page
+    - page:catalog:
+        config:
+          path: /
+
+organization:
+  name: LogisticsPet
+
+backend:
+  baseUrl: http://localhost:7007
+  listen:
+    port: 7007
+    host: 127.0.0.1
+  cors:
+    origin: http://localhost:3000
+    methods: [GET, HEAD, PATCH, POST, PUT, DELETE]
+    credentials: true
+  csp:
+    # The Docs page embeds the documentation site.
+    frame-src: ["'self'", 'https://docs.logisticsonline.nl']
+  database:
+    client: better-sqlite3
+    connection: ':memory:'
+
+integrations:
+  github:
+    - host: github.com
+      apps:
+        - appId: ${GITHUB_APP_ID}
+          clientId: ${GITHUB_CLIENT_ID}
+          clientSecret: ${GITHUB_CLIENT_SECRET}
+          privateKey: ${GITHUB_APP_PRIVATE_KEY}
+          allowedInstallationOwners: [LogisticsPet]
+
+techdocs:
+  builder: local
+  generator:
+    runIn: docker
+  publisher:
+    type: local
+
+auth:
+  environment: development
+  providers:
+    github:
+      development:
+        clientId: ${GITHUB_CLIENT_ID}
+        clientSecret: ${GITHUB_CLIENT_SECRET}
+        signIn:
+          resolvers:
+            # The GitHub user ID, not the login: a login can be renamed and reused
+            - resolver: userIdMatchingUserEntityAnnotation
+
+catalog:
+  rules:
+    # No Location here: one with `type: file` is read from the backend's own disk, so a registered
+    # URL or a repository's catalog-info.yaml must not be able to add one.
+    - allow: [Component, System, API, Resource, Domain]
+  locations:
+    # Relative to packages/backend
+    - type: file
+      target: ../../../catalog/all.yaml
+      rules:
+        - allow:
+            [
+              Component,
+              System,
+              API,
+              Resource,
+              Location,
+              Domain,
+              Group,
+              Template,
+            ]
+    # Local checkout of platform-apis. Remove once its catalog-info.yaml is on main, where the
+    # GitHub provider below finds it.
+    - type: file
+      target: ../../../../platform-apis/catalog-info.yaml
+  providers:
+    githubOrg:
+      - id: logisticspet
+        githubUrl: https://github.com
+        orgs: [LogisticsPet]
+        schedule:
+          frequency: { minutes: 60 }
+          timeout: { minutes: 5 }
+    github:
+      repositories:
+        organization: LogisticsPet
+        catalogPath: /catalog-info.yaml
+        filters:
+          branch: main
+        schedule:
+          frequency: { minutes: 30 }
+          timeout: { minutes: 3 }
+
+permission:
+  enabled: true

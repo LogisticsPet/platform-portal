@@ -1,0 +1,112 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: new-platform
+  title: New platform
+  description: Request a child platform (a cluster) as a pull request to platform-gitops
+  tags: [platform, crossplane, aws]
+spec:
+  owner: group:default/platform-engineering
+  type: infrastructure
+
+  # The rules repeat the Platform XRD (platform-apis, apis/platform/definition.yaml).
+  parameters:
+    - title: Platform
+      description: >-
+        Merging the pull request creates a real cluster, which costs money while it runs. Name,
+        region and network cannot be changed later.
+      required: [name, region, cidr, size]
+      properties:
+        name:
+          title: Name
+          type: string
+          description: >-
+            2 to 20 lower case letters, digits or hyphens, starting with a letter. Reserved: core,
+            platform, www, mail, api, smtp, ftp, autodiscover, docs, idp.
+          pattern: '^[a-z][a-z0-9-]{0,18}[a-z0-9]$'
+          not:
+            enum: [core, platform, www, mail, api, smtp, ftp, autodiscover, docs, idp]
+          ui:autofocus: true
+        region:
+          title: AWS region
+          type: string
+          default: eu-central-1
+          enum: [eu-central-1, eu-west-1, eu-west-2, eu-north-1, us-east-1, us-west-2]
+        cidr:
+          title: Network (CIDR)
+          type: string
+          description: A private /16. Only networks that no platform in the catalog uses are offered.
+          ui:field: CidrPicker
+          pattern: '^(10\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.0\.0/16$'
+        size:
+          title: Size
+          type: string
+          default: small
+          enum: [small, medium, large]
+
+    - title: Add-ons
+      properties:
+        externalDns:
+          title: external-dns (DNS records for the platform's services)
+          type: boolean
+          default: true
+        certManager:
+          title: cert-manager (TLS certificates)
+          type: boolean
+          default: true
+        secrets:
+          title: External Secrets (reads logistics/platforms/<name>/* from AWS Secrets Manager)
+          type: boolean
+          default: true
+
+  steps:
+    - id: fetch
+      name: Read the fleet
+      action: fetch:plain
+      input:
+        url: https://github.com/LogisticsPet/platform-gitops/tree/main/fleet
+        targetPath: fleet
+
+    - id: add
+      name: Add the platform
+      action: logisticspet:fleet:add
+      input:
+        name: ${{ parameters.name }}
+        region: ${{ parameters.region }}
+        cidr: ${{ parameters.cidr }}
+        size: ${{ parameters.size }}
+        externalDns: ${{ parameters.externalDns }}
+        certManager: ${{ parameters.certManager }}
+        secrets: ${{ parameters.secrets }}
+
+    - id: publish
+      name: Open the pull request
+      action: publish:github:pull-request
+      input:
+        repoUrl: github.com?owner=LogisticsPet&repo=platform-gitops
+        targetBranchName: main
+        branchName: platform/${{ parameters.name }}
+        title: 'Add platform ${{ parameters.name }}'
+        commitMessage: 'Add platform ${{ parameters.name }}'
+        description: |
+          **Merging this creates a real cluster, which costs money while it runs.**
+
+          | Field | Value |
+          |---|---|
+          | Name | `${{ parameters.name }}` |
+          | Region | `${{ parameters.region }}` |
+          | Network | `${{ parameters.cidr }}` |
+          | Size | `${{ parameters.size }}` |
+          | external-dns | ${{ parameters.externalDns }} |
+          | cert-manager | ${{ parameters.certManager }} |
+          | External Secrets | ${{ parameters.secrets }} |
+
+          Before merging, check that no other open pull request uses the same network.
+
+          Deleting a platform is manual: see "Request and delete a platform" in `platform-apis`.
+
+  output:
+    links:
+      - title: Pull request
+        url: ${{ steps['publish'].output.remoteUrl }}
+        icon: github

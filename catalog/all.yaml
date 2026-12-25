@@ -1,0 +1,9 @@
+apiVersion: backstage.io/v1alpha1
+kind: Location
+metadata:
+  name: logisticspet-root
+  description: Root catalog location for LogisticsPet IDP
+spec:
+  targets:
+    - ./systems/logistics-platform.yaml
+    - ../templates/new-platform/template.yaml

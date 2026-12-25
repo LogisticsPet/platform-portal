@@ -1,0 +1,51 @@
+# Loaded after app-config.yaml. Objects merge and arrays are replaced, so every local value that
+# must not reach production is overridden here. APP_BASE_URL is the portal's public URL, the
+# other values are the same as for local development, see .env.example.
+app:
+  baseUrl: ${APP_BASE_URL}
+
+backend:
+  baseUrl: ${APP_BASE_URL}
+  listen:
+    port: 7007
+    host: 0.0.0.0
+  cors:
+    origin: ${APP_BASE_URL}
+
+auth:
+  environment: production
+  providers:
+    github:
+      production:
+        clientId: ${GITHUB_CLIENT_ID}
+        clientSecret: ${GITHUB_CLIENT_SECRET}
+        signIn:
+          resolvers:
+            - resolver: userIdMatchingUserEntityAnnotation
+
+techdocs:
+  generator:
+    # mkdocs is installed in the image, there is no Docker to run it in
+    runIn: local
+  publisher:
+    local:
+      publishDirectory: /tmp/techdocs
+
+catalog:
+  # The image holds neither catalog/ nor templates/, so both are read from GitHub: a merge to
+  # main changes the running catalog without a new image.
+  locations:
+    - type: url
+      target: https://github.com/LogisticsPet/platform-portal/blob/main/catalog/all.yaml
+      rules:
+        - allow:
+            [
+              Component,
+              System,
+              API,
+              Resource,
+              Location,
+              Domain,
+              Group,
+              Template,
+            ]
