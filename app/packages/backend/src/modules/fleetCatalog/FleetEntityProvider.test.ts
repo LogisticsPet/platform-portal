@@ -23,7 +23,7 @@ const setup = async (files: Record<string, string>) => {
             path,
             content: async () => Buffer.from(text),
           })),
-      } as any),
+      }) as any,
   });
   const provider = new FleetEntityProvider(
     urlReader,
