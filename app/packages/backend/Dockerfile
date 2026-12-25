@@ -12,7 +12,11 @@
 # Alternatively, there is also a multi-stage Dockerfile documented here:
 # https://backstage.io/docs/deployment/docker#multi-stage-build
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
+
+# Node 25 and later ship without Corepack, which provides the `yarn` command.
+RUN npm install --global corepack@0.37.0 && corepack enable
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=/home/node/.corepack
 
 # Set Python interpreter for `node-gyp` to use
 ENV PYTHON=/usr/bin/python3

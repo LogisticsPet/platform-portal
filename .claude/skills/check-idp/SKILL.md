@@ -3,7 +3,7 @@ name: check-idp
 description: Checks the Backstage app in app/ and its "New platform" template against the Platform XRD. Use after changing app/, catalog/, templates/ or scripts/, or the Platform XRD in platform-apis.
 ---
 
-Offline. Needs Node 22 or 24 (`nvm use 24`) and the `crossplane` CLI. Nothing contacts a cluster or a
+Offline. Needs Node 24.15+ or 26.13+ (`nvm use 26`) and the `crossplane` CLI. Nothing contacts a cluster or a
 cloud.
 
 From `app/`:
