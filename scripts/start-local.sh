@@ -3,10 +3,10 @@
 # Credentials come from the file in ENV_FILE (default: app/.env, git-ignored) or the environment.
 cd "$(dirname "$0")/../app" || exit 1
 
-# The app needs Node 22 or 24.
-if [[ $(node -v 2>/dev/null) != v2[24].* ]]; then
+# The app needs Node 24 or 26.
+if [[ $(node -v 2>/dev/null) != v2[46].* ]]; then
   # nvm.sh is not safe under `set -u`, so it runs before the strict mode below.
-  source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm use 24 || exit 1
+  source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm use 26 || exit 1
 fi
 
 set -euo pipefail

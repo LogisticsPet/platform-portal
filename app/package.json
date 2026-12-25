@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "node": "22 || 24"
+    "node": "^24.15.0 || ^26.13.0"
   },
   "scripts": {
     "start": "backstage-cli repo start",
@@ -46,11 +46,12 @@
     "jsdom": "^31.0.0",
     "node-gyp": "^13.0.0",
     "prettier": "^3.0.0",
-    "typescript": "~5.9.0"
+    "typescript": "~6.0.3"
   },
   "resolutions": {
     "@types/react": "^18",
     "@types/react-dom": "^18",
+    "prismjs@npm:~1.27.0": "^1.30.0",
     "tar@npm:^7.5.3": "^8.0.2",
     "websocket-driver@npm:^0.7.4": "^0.8.0"
   },

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Checks the "New platform" template against the Platform XRD of a platform-apis checkout.
-# Offline. Needs the crossplane CLI and Node 22 or 24.
+# Offline. Needs the crossplane CLI and Node 24 or 26.
 #
 #   scripts/check-platform-api.sh [path to platform-apis, default ../platform-apis]
 idp=$(cd "$(dirname "$0")/.." && pwd)
 platform_apis=$(cd "${1:-$idp/../platform-apis}" && pwd) || exit 1
 
-if [[ $(node -v 2>/dev/null) != v2[24].* ]]; then
+if [[ $(node -v 2>/dev/null) != v2[46].* ]]; then
   # nvm.sh is not safe under `set -u`, so it runs before the strict mode below.
-  source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm use 24 >/dev/null || exit 1
+  source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm use 26 >/dev/null || exit 1
 fi
 
 set -euo pipefail

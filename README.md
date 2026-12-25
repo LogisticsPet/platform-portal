@@ -18,7 +18,7 @@ templates/    Software templates
 
 ## Local development
 
-Needs Node 22 or 24 (checked with 24). Yarn 4 comes with the repository.
+Needs Node 24.15+ or 26.13+ (checked with 26). Yarn 4 comes with the repository.
 
 1. In the LogisticsPet organisation, create a GitHub App for the portal (Settings → Developer
    settings → GitHub Apps). Do not reuse the app that Flux uses.
