@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the portal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # What check-platform-api.sh compares the "New platform" form with
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LogisticsPet/platform-apis
+          path: platform-apis
+          persist-credentials: false
+
+      # Yarn itself comes with the repository (app/.yarnrc.yml, yarnPath)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install crossplane CLI
+        env:
+          VERSION: v2.5.1
+          # From https://cli.crossplane.io/stable/v2.5.1/bin/linux_amd64/crossplane.sha256
+          SHA256: 00e56a7a40750d8e6d54c9d9d50bf44a22042f9fb2c27435bebabfbe566d9edb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/crossplane" "https://cli.crossplane.io/stable/$VERSION/bin/linux_amd64/crossplane"
+          echo "$SHA256  $RUNNER_TEMP/crossplane" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/crossplane"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check the app
+        working-directory: app
+        run: |
+          corepack enable
+          yarn install --immutable
+          yarn backstage-cli config:check --lax
+          yarn tsc
+          yarn lint:all
+          yarn prettier --check .
+          yarn test --watchAll=false
+          yarn build:all
+
+      - name: Check the form against the XRD
+        run: ./scripts/check-platform-api.sh platform-apis

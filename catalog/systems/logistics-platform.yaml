@@ -1,0 +1,17 @@
+---
+# The control plane cluster.
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: core-platform
+  description: The core cluster, the control plane that creates child platforms
+  tags:
+    - eks
+    - flux
+    - aws
+  links:
+    - url: https://github.com/LogisticsPet/platform-gitops/tree/main/platforms/core
+      title: GitOps source
+      icon: github
+spec:
+  owner: group:platform-engineering
