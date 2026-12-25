@@ -1,0 +1,68 @@
+# Builds the portal image and pushes it to logistics/idp, tagged with the commit SHA. Manual only: ECR
+# keeps five images, so pushing on every merge would expire the deployed one. To release, run this and
+# then set ImageTag in deploy/stack.yaml by pull request.
+name: Image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: image
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+env:
+  AWS_REGION: eu-central-1
+  PUSH_ROLE_ARN: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/logistics-idp-push
+
+jobs:
+  image:
+    name: build and push the image
+    if: github.ref == 'refs/heads/main'
+    # The task runs on ARM64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Yarn itself comes with the repository (app/.yarnrc.yml, yarnPath)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Build the backend
+        working-directory: app
+        run: |
+          corepack enable
+          yarn install --immutable
+          yarn tsc
+          yarn test --watchAll=false
+          yarn build:backend
+
+      - name: Build the image
+        working-directory: app
+        run: docker build . -f packages/backend/Dockerfile --tag "portal:$GITHUB_SHA"
+
+      # After the build, so that no build step runs with AWS credentials in its environment.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ env.PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Push the image
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "portal:$GITHUB_SHA" "$registry/logistics/idp:$GITHUB_SHA"
+          docker push "$registry/logistics/idp:$GITHUB_SHA"
+          echo "Pushed logistics/idp with ImageTag $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
