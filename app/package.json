@@ -50,7 +50,9 @@
   },
   "resolutions": {
     "@types/react": "^18",
-    "@types/react-dom": "^18"
+    "@types/react-dom": "^18",
+    "tar@npm:^7.5.3": "^8.0.2",
+    "websocket-driver@npm:^0.7.4": "^0.8.0"
   },
   "prettier": "@backstage/cli/config/prettier",
   "lint-staged": {
