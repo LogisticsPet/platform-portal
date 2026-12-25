@@ -45,7 +45,7 @@
     "@backstage/plugin-techdocs-backend": "^2.5.0",
     "app": "link:../app",
     "better-sqlite3": "^12.0.0",
-    "node-gyp": "^10.0.0",
+    "node-gyp": "^13.0.0",
     "yaml": "^2.0.0"
   },
   "devDependencies": {
