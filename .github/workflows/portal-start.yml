@@ -1,0 +1,57 @@
+# Starts the hosted portal (stack idp, deploy/template.yaml) and waits until it answers.
+name: Portal start
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# Never start and stop at the same time.
+concurrency:
+  group: portal
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+env:
+  AWS_REGION: eu-central-1
+  PORTAL_ROLE_ARN: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/idp-actions
+  CLUSTER: idp
+  SERVICE: idp
+  PORTAL_URL: https://idp.logisticsonline.nl
+
+jobs:
+  start:
+    name: start the portal
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ env.PORTAL_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # The responses are not printed: they are long and full of ARNs.
+      - name: Set the task count to 1
+        run: |
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --desired-count 1 >/dev/null
+
+      - name: Wait until the service is stable
+        run: aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+
+      # The API may answer 503 for a while after the task is registered.
+      - name: Wait for the portal to answer
+        run: |
+          for _ in {1..30}; do
+            if curl -fsS --max-time 10 -o /dev/null "$PORTAL_URL/.backstage/health/v1/readiness"; then
+              echo "The portal is up: $PORTAL_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "$PORTAL_URL did not become ready" >&2
+          exit 1

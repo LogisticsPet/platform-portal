@@ -1,0 +1,14 @@
+# Git sync deployment file of the stack idp (eu-central-1): a merge to main that changes this file or
+# the template updates the stack, which also stops a running portal.
+template-file-path: deploy/template.yaml
+parameters:
+  # The commit SHA that the image workflow pushed. Set it before the stack is created; the stack refuses
+  # this placeholder.
+  ImageTag: "bdb9eb527d9f05484f8930293317c9599d38636f"
+  CapacityProvider: FARGATE_SPOT
+  Cpu: "512"
+  Memory: "2048"
+  # gh api repos/LogisticsPet/platform-portal -q .id
+  GitHubRepositoryId: "1510517610"
+  DomainName: idp.logisticsonline.nl
+tags: {}
